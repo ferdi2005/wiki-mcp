@@ -1,0 +1,26 @@
+# Run wiki-mcp as a long-lived HTTP service.
+#
+#   docker compose up --build
+#
+# The MCP endpoint is then reachable at http://localhost:8000/mcp
+# (Streamable HTTP transport). Point it at a different wiki by editing
+# WIKI_API_URL below — e.g. one of this host's local installs.
+services:
+  wiki-mcp:
+    build: .
+    image: wiki-mcp:latest
+    restart: unless-stopped
+    environment:
+      MCP_TRANSPORT: http
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8000"
+      WIKI_API_URL: https://en.wikipedia.org/w/api.php
+      # Local installs on this host:
+      #   http://host.docker.internal:8880/api.php   # Digital Twin Descriptor
+      #   http://host.docker.internal:8881/api.php   # OHM Data Index
+      #   http://host.docker.internal:8882/api.php   # popsoc
+    ports:
+      - "8000:8000"
+    # Lets the container reach wikis bound to the host (Linux).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
