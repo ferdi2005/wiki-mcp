@@ -6,6 +6,7 @@ variable. It defaults to English Wikipedia, so it works out of the box.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import os
 import re
@@ -29,6 +30,13 @@ USER_AGENT = os.environ.get(
 
 HTTP_TIMEOUT = float(os.environ.get("WIKI_HTTP_TIMEOUT", "30"))
 
+# Optional credentials for reading protected pages. The recommended way is a
+# "bot password" created at Special:BotPasswords on the wiki: set
+# WIKI_USERNAME to "User@botname" and WIKI_PASSWORD to the generated password.
+# Leave both unset for anonymous (public) access.
+USERNAME = os.environ.get("WIKI_USERNAME")
+PASSWORD = os.environ.get("WIKI_PASSWORD")
+
 mcp = FastMCP(
     "wiki",
     host=os.environ.get("MCP_HOST", "0.0.0.0"),
@@ -43,20 +51,81 @@ def _strip_html(text: str) -> str:
     return html.unescape(_TAG_RE.sub("", text or "")).strip()
 
 
-async def _api(params: dict[str, Any]) -> dict[str, Any]:
-    """Call the MediaWiki Action API and return the parsed JSON response."""
-    query = {"format": "json", "formatversion": "2", **params}
-    headers = {"User-Agent": USER_AGENT}
-    async with httpx.AsyncClient(
-        timeout=HTTP_TIMEOUT, headers=headers, follow_redirects=True
-    ) as client:
-        resp = await client.get(API_URL, params=query)
-        resp.raise_for_status()
-        data = resp.json()
+# A single shared client keeps the login session (cookies) across requests,
+# so once we authenticate, every subsequent read is authenticated too.
+_client: httpx.AsyncClient | None = None
+_login_lock = asyncio.Lock()
+_logged_in = False
+
+
+async def _get_client() -> httpx.AsyncClient:
+    global _client
+    if _client is None:
+        _client = httpx.AsyncClient(
+            timeout=HTTP_TIMEOUT,
+            headers={"User-Agent": USER_AGENT},
+            follow_redirects=True,
+        )
+    return _client
+
+
+def _check(data: dict[str, Any]) -> dict[str, Any]:
+    """Raise on a MediaWiki API error envelope; otherwise return the data."""
     if "error" in data:
         err = data["error"]
         raise RuntimeError(f"MediaWiki API error [{err.get('code')}]: {err.get('info')}")
     return data
+
+
+async def _login(client: httpx.AsyncClient) -> None:
+    """Log in with a bot password (once) so protected pages become readable."""
+    global _logged_in
+    if _logged_in or not (USERNAME and PASSWORD):
+        return
+    async with _login_lock:
+        if _logged_in:  # another coroutine logged in while we waited
+            return
+        # 1. Fetch a login token (stored in the shared cookie jar).
+        resp = await client.get(
+            API_URL,
+            params={
+                "action": "query",
+                "meta": "tokens",
+                "type": "login",
+                "format": "json",
+                "formatversion": "2",
+            },
+        )
+        resp.raise_for_status()
+        token = _check(resp.json())["query"]["tokens"]["logintoken"]
+        # 2. Submit credentials (login must be a POST).
+        resp = await client.post(
+            API_URL,
+            data={
+                "action": "login",
+                "lgname": USERNAME,
+                "lgpassword": PASSWORD,
+                "lgtoken": token,
+                "format": "json",
+                "formatversion": "2",
+            },
+        )
+        resp.raise_for_status()
+        result = _check(resp.json()).get("login", {})
+        if result.get("result") != "Success":
+            reason = result.get("reason") or result.get("result") or "unknown error"
+            raise RuntimeError(f"Wiki login failed for {USERNAME!r}: {reason}")
+        _logged_in = True
+
+
+async def _api(params: dict[str, Any]) -> dict[str, Any]:
+    """Call the MediaWiki Action API (logging in first if credentials are set)."""
+    client = await _get_client()
+    await _login(client)
+    query = {"format": "json", "formatversion": "2", **params}
+    resp = await client.get(API_URL, params=query)
+    resp.raise_for_status()
+    return _check(resp.json())
 
 
 async def _raw_wikitext(title: str) -> str:
@@ -232,6 +301,23 @@ async def site_info() -> dict[str, Any]:
         "base": general.get("base"),
         "generator": general.get("generator"),
         "lang": general.get("lang"),
+    }
+
+
+@mcp.tool()
+async def whoami() -> dict[str, Any]:
+    """Report the current user — confirms whether login succeeded.
+
+    With a bot password configured (WIKI_USERNAME / WIKI_PASSWORD) the returned
+    name is your account; otherwise it is the anonymous client IP.
+    """
+    data = await _api({"action": "query", "meta": "userinfo"})
+    info = data.get("query", {}).get("userinfo", {})
+    return {
+        "name": info.get("name"),
+        "id": info.get("id"),
+        "anonymous": info.get("id", 0) == 0,
+        "credentials_configured": bool(USERNAME and PASSWORD),
     }
 
 

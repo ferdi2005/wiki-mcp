@@ -17,6 +17,7 @@ self-hosted MediaWiki by setting one environment variable.
 | `get_page_links(title, limit=50)` | Titles of pages linked from a page. |
 | `random_pages(count=1)` | Random article titles. |
 | `site_info()` | Name / URL / software version of the connected wiki. |
+| `whoami()` | Current user — confirms whether login succeeded. |
 
 `get_summary` / `get_page` use the [TextExtracts](https://www.mediawiki.org/wiki/Extension:TextExtracts)
 extension when available (it is on Wikipedia and most wikis) and fall back to
@@ -29,6 +30,8 @@ All optional, set via environment variables:
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `WIKI_API_URL` | `https://en.wikipedia.org/w/api.php` | The `api.php` endpoint to talk to. |
+| `WIKI_USERNAME` | _(unset)_ | Bot-password login name, e.g. `User@botname` (see below). |
+| `WIKI_PASSWORD` | _(unset)_ | The generated bot password. |
 | `WIKI_USER_AGENT` | `wiki-mcp/0.1 (...)` | Sent on every request (Wikimedia asks for a descriptive UA). |
 | `WIKI_HTTP_TIMEOUT` | `30` | Per-request timeout in seconds. |
 
@@ -38,6 +41,31 @@ To target a local install, e.g. one of this host's wikis:
 export WIKI_API_URL=http://localhost:8880/api.php   # "Digital Twin Descriptor"
 # or :8881 (OHM Data Index), :8882 (popsoc)
 ```
+
+### Authentication (protected pages)
+
+To read pages that require login, set `WIKI_USERNAME` / `WIKI_PASSWORD`. The
+server logs in once and reuses the session for every request, so protected
+pages become readable.
+
+Use a **bot password**, not your real account password:
+
+1. On the wiki, go to `Special:BotPasswords` (e.g.
+   `http://localhost:8880/index.php/Special:BotPasswords`).
+2. Create a bot, grant it the rights you need (at minimum *Read* — *"Read
+   pages"*), and copy the generated password.
+3. Set the credentials — the username is `YourAccount@botname`:
+
+   ```bash
+   export WIKI_USERNAME='YourAccount@mcp'
+   export WIKI_PASSWORD='xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+   ```
+
+Call the `whoami` tool to confirm: it returns your account name when login
+worked, or the anonymous client IP when it didn't. A wrong username/password
+surfaces MediaWiki's own error message (e.g. *"Incorrect username or password
+entered"*). Plain account passwords are rejected by MediaWiki for API login by
+design — bot passwords (or OAuth) are the supported path.
 
 ## Transports
 
@@ -74,6 +102,9 @@ claude mcp add wiki \
        --add-host host.docker.internal:host-gateway \
        wiki-mcp
 ```
+
+Add credentials the same way (`-e WIKI_USERNAME=... -e WIKI_PASSWORD=...`) to
+read protected pages.
 
 Equivalent hand-written client config:
 

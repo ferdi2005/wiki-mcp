@@ -19,6 +19,9 @@ services:
       #   http://host.docker.internal:8880/api.php   # Digital Twin Descriptor
       #   http://host.docker.internal:8881/api.php   # OHM Data Index
       #   http://host.docker.internal:8882/api.php   # popsoc
+      # Credentials for protected pages (use a Special:BotPasswords login):
+      #   WIKI_USERNAME: "YourAccount@mcp"
+      #   WIKI_PASSWORD: "the-generated-bot-password"
     ports:
       - "8000:8000"
     # Lets the container reach wikis bound to the host (Linux).
